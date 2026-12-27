@@ -210,9 +210,22 @@ Blink loop line breakdown: `:` (start) · `10` (16 bytes) · `00D0` (flash addre
 
 ## Key Takeaways
 
-* Omitting `<avr/io.h>` and Arduino libraries still leaves `avr-gcc` linking 132 bytes of startup/vector-table code unless you pass `-nostartfiles` / `-nostdlib`.
-* Reading `avr-objdump` alongside the datasheet makes Data Memory vs. I/O address offsets click immediately.
-* `volatile` preserves both the register writes and the empty delay loop under `-Os`.
+* **Pins are just memory addresses.**
+  Functions like `pinMode()` and `digitalWrite()` feel like magic in Arduino, but underneath they are just reading and writing specific numbered spots inside the chip. Setting bit 5 at `0x24` (`DDRB`) tells the ATmega328P to make pin `PB5` an output, and writing to `0x25` (`PORTB`) literally switches the pin voltage between `5V` and `0V`.
+
+* **Writing bare-metal C doesn't mean your code runs first.**
+  Even though `main.c` didn't include `<avr/io.h>` or any Arduino libraries, `main.c` only accounts for **96 bytes** (`wait` + `main`) of the **228-byte** program. Behind the scenes, `avr-gcc` quietly linked in **132 bytes** of startup and safety code (`crtatmega328p.o`). When the chip powers on, it runs that hidden setup first—catching interrupts, zeroing the `r1` register, setting the stack pointer to `0x08FF` (the top of SRAM), and only then calling `main()`. To write truly everything from zero, you have to turn that off with `-nostartfiles` or `-nostdlib`.
+
+* **The compiler translates your numbers into hardware shortcuts.**
+  Reading `avr-objdump` next to the datasheet shows two clever tricks the `-Os` optimizer used:
+  1. Even though `main.c` wrote to `0x24` and `0x25`, the assembly uses `out 0x04` and `out 0x05`. That's because the AVR `out` instruction works in a smaller, faster **I/O address space** that sits `0x20` lower than Data Memory (`0x24 - 0x20 = 0x04`, `0x25 - 0x20 = 0x05`).
+  2. To turn the LED off, the compiler didn't waste an instruction loading `0` into a register—it reused `r1` (`out 0x05, r1`), because the startup code already cleared `r1` to `0` at boot with `eor r1, r1`.
+
+* **`volatile` keeps the optimizer from breaking hardware code.**
+  With `-Os`, the compiler tries to shrink your code by removing anything that looks pointless. On `DDRB` and `PORTB`, `volatile` warns the compiler that those addresses are wired to physical pins—not normal RAM—so every write must stay exactly where you put it. On the loop counter `i` inside `wait()`, `volatile` forces the chip to actually count up to `200000`; without it, the compiler would see an empty loop that does nothing useful and delete the whole delay, leaving the LED blinking too fast for your eyes to see.
+
+* **The `.hex` file is just plain-text wrapping around your machine code.**
+  `main.hex` takes **664 bytes** on disk, even though the program is only **228 bytes** inside the chip. That extra size is just formatting: each line is readable hex text containing a byte count, a flash address (like `0x00D0`), the exact instruction bytes from `avr-objdump`, and a checksum byte so `avrdude` can spot corrupted data while uploading. Stripping that wrapper leaves the 14 lines of 16 bytes plus 1 line of 4 bytes (`14 × 16 + 4 = 228`), matching `avr-size` byte for byte.
 
 ## Roadmap
 
