@@ -2,6 +2,8 @@
 
 Blinking the onboard `L` LED (`D13` / `PB5`) on an **Arduino Uno or Nano** in plain C—no Arduino IDE, no libraries, and no `<avr/io.h>`. Just two memory addresses from the datasheet and ~30 lines of code.
 
+![Arduino blinking onboard L LED](blink.gif)
+
 ## Try It in 4 Steps
 
 You'll need an Arduino Uno or Nano (ATmega328P) and a USB data cable.
