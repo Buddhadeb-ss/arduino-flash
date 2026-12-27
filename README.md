@@ -95,4 +95,3 @@ Run `avr-size main.elf` and `avr-objdump -d main.elf` if you want to peek under 
 
 - [x] Bare-metal C blink (`DDRB` / `PORTB`)
 - [ ] Same blink in bare-metal Rust (side-by-side size & assembly comparison)
-- [ ] Optional C tweaks: `PINB` (`0x23`) toggle shortcut, hardware timer, custom `-nostartfiles` startup code
