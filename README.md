@@ -90,3 +90,40 @@ avr-objdump -d rust\target\avr-none\release\rust.elf
 * `0x24` (`DDRB`) sets pin `PB5` (bit 5) as an output.
 * `0x25` (`PORTB`) switches that pin between `5V` (ON) and `0V` (OFF).
 * `volatile` (C) and `core::ptr::{read_volatile, write_volatile}` (Rust) stop the compiler from optimizing away hardware writes and the empty delay loop.
+
+## How Everything Connects (C vs. Rust)
+
+```mermaid
+flowchart TB
+    subgraph C_Side["C Path"]
+        direction TB
+        C1["<b>1. Your Code</b><br/>c/main.c<br/>Sets pin 13 as an output and blinks it<br/>No config files or extra libraries"]
+        C2["<b>2. Translate to Chip Instructions</b><br/>avr-gcc compiles main.c<br/>Keeps the pause loop as a separate step"]
+        C3["<b>3. Add Automatic Setup</b><br/>Adds 132 bytes of standard startup code<br/>(interrupt list, memory stack setup, exit stop)"]
+        C4["<b>4. Finished C Program</b><br/>main.elf — 228 bytes total<br/>132 bytes setup + 96 bytes blink code<br/>Uses 0 bytes of RAM"]
+        C5["<b>5. Pack for Upload</b><br/>avr-objcopy wraps the program into main.hex<br/>(adds memory addresses and error checks)"]
+        C1 --> C2 --> C3 --> C4 --> C5
+    end
+
+    subgraph R_Side["Rust Path"]
+        direction TB
+        R1["<b>1. Your Code and Settings</b><br/>rust/src/main.rs (no standard library)<br/>Cargo.toml and config.toml choose the chip<br/>and tell Rust to keep the program tiny"]
+        R2["<b>2. Translate to Chip Instructions</b><br/>cargo build --release builds Rust's tiny core<br/>Merges the pause loop right inside main"]
+        R3["<b>3. Add Setup and Trim Unused Code</b><br/>Adds 112 bytes of basic startup code<br/>(interrupt list and reset step only)<br/>No memory stack setup or exit stop added"]
+        RTrap["<b>Why the .init9 tag matters</b><br/>Without it, cleanup thinks main is unused<br/>and deletes it — leaving 112 bytes that<br/>just restart the board forever"]
+        R4["<b>4. Finished Rust Program</b><br/>rust.elf — 206 bytes total<br/>112 bytes setup + 94 bytes blink code<br/>Uses 0 bytes of RAM"]
+        R5["<b>5. Pack for Upload</b><br/>avr-objcopy wraps the program into rust.hex<br/>(adds memory addresses and error checks)"]
+        R1 --> R2 --> R3 --> R4 --> R5
+        R3 -. "without .init9" .-> RTrap
+    end
+
+    subgraph Shared["Upload and Run on the Arduino"]
+        direction TB
+        H1["<b>6. Upload over USB</b><br/>avrdude sends either .hex file over USB<br/>and writes it into the chip's memory"]
+        H2["<b>7. Runs on the ATmega328P</b><br/>Power-on reset sets up the memory stack automatically<br/>(that is why Rust works without extra stack setup)<br/>Turns pin 13 into an output and flips it ON and OFF forever"]
+        H1 --> H2
+    end
+
+    C5 --> H1
+    R5 --> H1
+```
