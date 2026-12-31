@@ -21,6 +21,8 @@ arduino-flash/
 ├── blood/
 │   ├── main.blood          (the blink as a tiny AVR assembler in Blood)
 │   └── package.blood       (Blood package settings)
+├── blog/
+│   └── blinking-an-led-in-blood.md  (write-up: what worked, what didn't, next steps)
 ├── blink.gif               (demo of the blinking LED)
 ├── .gitignore              (keeps generated build files out of Git)
 └── README.md               (this guide)
@@ -39,6 +41,8 @@ arduino-flash/
 | Pause between flips | About 0.45 seconds | About 0.40 seconds | 404 ms (6,462,823 cycles at 16 MHz) |
 
 > **How the Blood column is different:** Blood 0.0.28 cannot compile to AVR, so the Blood numbers are not compiler output from Blood source. `blood/main.blood` holds the blink as an AVR assembly listing plus instruction encoders, and running it writes `blink.hex`. GNU `as` + `ld` (`avr-gcc -mmcu=atmega328p -nostdlib -nostartfiles`) assemble the same listing to the same 24 bytes, and `blink.hex` matches them byte for byte. The C and Rust sizes include the startup code their toolchains link in; the Blood-emitted image has none.
+>
+> **Verified on real hardware:** the 24-byte image was flashed to an ATmega328P board (USB-SERIAL CH340 on `COM6`) and read back from flash byte-for-byte identical; the onboard LED blinks at ~0.4 s per toggle. Full write-up: [blog/blinking-an-led-in-blood.md](blog/blinking-an-led-in-blood.md).
 
 ## Commands
 
@@ -52,7 +56,7 @@ winget install --id ZakKemble.avr-gcc
 *(Close and reopen PowerShell after installing. On Ubuntu/Debian: `sudo apt install gcc-avr binutils-avr avr-libc avrdude`.)*
 
 ```powershell
-git clone [https://github.com/Buddhadeb-ss/arduino-flash.git](https://github.com/Buddhadeb-ss/arduino-flash.git)
+git clone https://github.com/Buddhadeb-ss/arduino-flash.git
 cd arduino-flash
 ```
 
@@ -101,6 +105,16 @@ avrdude -p atmega328p -c arduino -P COM6 -b 115200 -U flash:w:blood\blink.hex:i
 ```
 *(From WSL2 or Linux, `blink.hex` sits in `blood/`; use `-U flash:w:blink.hex:i` there. For a standalone generator, `blood build blood.main -o blink` builds `./blink`, which writes `blink.hex` into the current folder.)*
 
+What the real hardware run showed:
+```text
+avrdude: Reading 24 bytes for flash from input file blood\blink.hex
+avrdude: Writing 24 bytes to flash
+Writing | ################################################## | 100% 0.03s
+Reading | ################################################## | 100% 0.01s
+avrdude: 24 bytes of flash verified
+```
+Reading the chip's flash back (`avrdude ... -U flash:r:board.hex:i`) confirmed that addresses `0x0000`–`0x0017` hold exactly `25 9A 1D 9A 21 E2 1F EF 0F EF 0A 95 F1 F7 1A 95 D9 F7 2A 95 C1 F7 F5 CF`. Only those 24 bytes get written, so the rest of the flash still holds whichever sketch was there before — harmless, because the blink sits at the reset vector and loops forever without reading anything else. A full chip erase over ISP clears the leftovers if you want a truly empty part.
+
 ### 6. Inspect sizes and disassembly
 From the repo root *(upstream `avr-size` in `avr-gcc 16.1.0` does not support `-C` / `--mcu`)*:
 ```powershell
@@ -117,6 +131,7 @@ avr-objdump -d rust\target\avr-none\release\rust.elf
 * The Blood-emitted image uses the I/O-space addresses of the same registers, which `sbi` reaches directly: `0x04` (`DDRB`) and `0x03` (`PINB`). Writing `1` to `PINB5` makes the hardware toggle `PORTB5`, so one 2-byte instruction flips the LED.
 * It starts at the reset vector (`0x0000`) with no startup code or runtime; interrupts stay disabled after reset. Three nested countdown loops (`r18 = 33`, `r17 = 255`, `r16 = 255`) busy-wait **6,462,823 cycles** per toggle — **0.4039 s** at 16 MHz.
 * The 24 bytes decode to the listing in `blood/main.blood` and match what GNU `as` + `ld` produce for that listing byte for byte. `blood test` pins down every encoder, the full 24 bytes and the Intel HEX checksums.
+* On hardware the image was written over the Arduino bootloader (`avrdude -c arduino`, 115200 baud), read back from flash, and matched byte for byte; the LED toggles every **~0.40 s**. The rest of the flash still contains the previous sketch, which the blink never touches.
 
 ## How Everything Connects (C vs. Rust vs. Blood)
 
