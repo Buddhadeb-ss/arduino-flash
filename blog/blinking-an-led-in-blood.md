@@ -6,13 +6,26 @@
 
 ---
 
-**TL;DR**
+## Read this first: the 60-second version
 
-- This repo compares the same Arduino blink (`D13` / `PB5` on an ATmega328P) in **C (228 bytes)** and **bare-metal Rust (206 bytes)**.
-- I wanted to add **Blood** — and found that no one has done AVR work in Blood yet. As of v0.0.28, Blood cannot compile to AVR at all: no 8-bit targets, no bare-metal mode, no `volatile`.
-- So the Blood package in this repo is a **tiny AVR assembler written in Blood**. It encodes 12 AVR instructions itself and writes an Intel HEX file.
-- The resulting image is **24 bytes**, verified byte-for-byte against GNU `as` + `ld`, and then **flashed to a real board and read back** from flash. It blinks at ~0.40 s per toggle.
-- The honest caveat: those 24 bytes are **not produced by Blood's compiler backend**. This is a hand-written blink that Blood's package emits — and the write-up below is clear about what that does and doesn't prove.
+**Conclusion:** the blink works and it is tiny. A Blood package emits a **24-byte** ATmega328P image that **matches GNU `as` + `ld` byte for byte** and **blinks on a real board** (~0.40 s per toggle). **The catch:** Blood v0.0.28 has no AVR backend, so those 24 bytes come from an AVR assembler *written in Blood* — not from Blood's compiler.
+
+| If you're asking... | Short answer |
+| --- | --- |
+| Did someone already do AVR in Blood? | No. Checked upstream issues/PRs, ~1,200 forks, and GitHub search. |
+| Can Blood compile for the ATmega328P yet? | No. Only 64-bit OS targets and wasm32; no bare-metal AVR, no `volatile`. |
+| What's in the repo? | `blood/main.blood`: 12 AVR instructions, 5 instruction encoders, an Intel HEX writer, and 7 passing tests. |
+| Does the output match a real assembler? | Yes. 24 bytes, identical to `avr-as` + `ld`; `avr-objdump` decodes it to the same listing. |
+| Does it run on hardware? | Yes. Flashed over `COM6`, flash read back, exact match, LED blinks at ~0.40 s per toggle. |
+| How big is it vs. C and Rust? | C 228 B, Rust 206 B, this image **24 B**. Most of the gap is startup code (132 / 112 / 0 B) plus hand-written assembly — not an apples-to-apples compiler comparison. |
+
+**What worked:** Blood as a host build tool; the five instruction encoders; relative branch offsets; Intel HEX checksums; byte-identical output against GNU binutils; real-hardware flash and readback.
+
+**What didn't:** Blood has no AVR backend; Blood failed to link on Windows without MSVC libraries (worked around with WSL); `hex_str` returned lowercase hex (fixed with `.Upper`); unlinked `.o` files showed placeholder branches; flashing left the old sketch in flash after the first 24 bytes (harmless).
+
+**Best next step:** a real AVR backend for Blood — an `avr-unknown-unknown` target built on LLVM's existing AVR backend. Smaller follow-ups: grow this package into a reusable assembler, and compare against hand-written `avr-as` and custom-startup C/Rust for a fair size breakdown.
+
+**Read on** for the full story with code and dead ends. Or jump straight to [What worked](#what-worked), [What didn't](#what-didnt), or [What could come next](#what-could-come-next).
 
 ---
 
