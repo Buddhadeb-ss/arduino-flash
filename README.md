@@ -43,6 +43,8 @@ arduino-flash/
 > **How the Blood column is different:** Blood 0.0.28 cannot compile to AVR, so the Blood numbers are not compiler output from Blood source. `blood/main.blood` holds the blink as an AVR assembly listing plus instruction encoders, and running it writes `blink.hex`. GNU `as` + `ld` (`avr-gcc -mmcu=atmega328p -nostdlib -nostartfiles`) assemble the same listing to the same 24 bytes, and `blink.hex` matches them byte for byte. The C and Rust sizes include the startup code their toolchains link in; the Blood-emitted image has none.
 >
 > **Verified on real hardware:** the 24-byte image was flashed to an ATmega328P board (USB-SERIAL CH340 on `COM6`) and read back from flash byte-for-byte identical; the onboard LED blinks at ~0.4 s per toggle. Full write-up: [blog/blinking-an-led-in-blood.md](blog/blinking-an-led-in-blood.md).
+>
+> **Upstream request:** a real AVR target for Blood is tracked in [anomalyco/blood#13508](https://github.com/anomalyco/blood/issues/13508).
 
 ## Commands
 

@@ -23,7 +23,7 @@
 
 **What didn't:** Blood has no AVR backend; Blood failed to link on Windows without MSVC libraries (worked around with WSL); `hex_str` returned lowercase hex (fixed with `.Upper`); unlinked `.o` files showed placeholder branches; flashing left the old sketch in flash after the first 24 bytes (harmless).
 
-**Best next step:** a real AVR backend for Blood — an `avr-unknown-unknown` target built on LLVM's existing AVR backend. Smaller follow-ups: grow this package into a reusable assembler, and compare against hand-written `avr-as` and custom-startup C/Rust for a fair size breakdown.
+**Best next step:** a real AVR backend for Blood — an `avr-unknown-unknown` target built on LLVM's existing AVR backend. **Tracked upstream:** filed as [anomalyco/blood#13508](https://github.com/anomalyco/blood/issues/13508). Smaller follow-ups: grow this package into a reusable assembler, and compare against hand-written `avr-as` and custom-startup C/Rust for a fair size breakdown.
 
 **Read on** for the full story with code and dead ends. Or jump straight to [What worked](#what-worked), [What didn't](#what-didnt), or [What could come next](#what-could-come-next).
 
@@ -201,7 +201,7 @@ One honest detail from the readback: only the first 24 bytes were programmed, so
 
 ## What didn't
 
-- **Blood has no AVR backend.** No 8-bit target, no bare-metal mode, no `volatile`. So the 24 bytes are not Blood compiler output; Blood is the *host program that assembles* them. The README and the comparison table say this explicitly rather than implying Blood compiled the blink.
+- **Blood has no AVR backend.** No 8-bit target, no bare-metal mode, no `volatile`. So the 24 bytes are not Blood compiler output; Blood is the *host program that assembles* them. The README and the comparison table say this explicitly rather than implying Blood compiled the blink. Filed upstream as [anomalyco/blood#13508](https://github.com/anomalyco/blood/issues/13508).
 - **Blood on Windows natively.** I installed Blood and LLVM 23 on Windows, but `blood test` failed at the link step: the MSVC CRT and Windows SDK libraries (`kernel32.lib`, `ucrt.lib`, …) were missing, and I didn't have admin rights to install Visual Studio Build Tools. WSL was the workaround.
 - **`std.enc.hex_str` is lowercase.** Intel HEX convention is uppercase, and my expected strings were uppercase; the first `blood test` run failed (6 passed, 1 failed) until I switched to `std.enc.hex_str_in(rec, .Upper)`.
 - **Unlinked object files have placeholder branches.** Checking a `.o` with `objdump` initially looked like my `brne`/`rjmp` offsets were wrong; they were just relocations awaiting the linker.
@@ -211,7 +211,7 @@ One honest detail from the readback: only the first 24 bytes were programmed, so
 
 ## What could come next
 
-1. **A real AVR backend for Blood** — the big one. Even a minimal `avr-unknown-unknown` / ATmega328P target with `volatile`-style MMIO, interrupt vectors and a startup stub would let people write this blink in Blood source and have `blood build` produce the HEX directly. LLVM already has an AVR backend, so piggybacking on it is the pragmatic path; hand-writing AVR codegen would be much more work.
+1. **A real AVR backend for Blood** — the big one. Even a minimal `avr-unknown-unknown` / ATmega328P target with `volatile`-style MMIO, interrupt vectors and a startup stub would let people write this blink in Blood source and have `blood build` produce the HEX directly. LLVM already has an AVR backend, so piggybacking on it is the pragmatic path; hand-writing AVR codegen would be much more work. Tracked upstream: [anomalyco/blood#13508](https://github.com/anomalyco/blood/issues/13508).
 2. **Grow the assembler package into a small reusable library.** Add labels as named constants, directives (constants, data tables, `.org`), and more instructions (`out`, `in`, `sbiw`, `mov`, `add`, …). Then the same Blood package could assemble blink variants for ATtiny13/85, ATmega2560 and friends.
 3. **Make the size comparison fair.** Write:
    - the same blink in pure `avr-as` assembly (expected: 24 bytes — proves the floor),
@@ -221,7 +221,7 @@ One honest detail from the readback: only the first 24 bytes were programmed, so
    That turns the table into a clean breakdown of "language/payload" vs "startup cost".
 4. **Try a timer-based blink.** Use a hardware timer interrupt or sleep mode instead of nested loops; it would change both code size and power draw, and could shave bytes in a different way. A nice follow-up experiment.
 5. **Add a real on-board demo capture** (GIF/video of the actual board blinking) and a CI job that installs Blood in Linux, runs `blood test`, and checks that the emitted HEX still matches the reference bytes with `avr-objcopy`.
-6. **Talk to the Blood community.** Share the AVR gap and this assembler workaround in the relevant upstream discussions (freestanding targets, bare-metal support). If a real AVR target ever lands, the Blood package here can be replaced by a normal compiler build.
+6. **Talk to the Blood community.** The AVR target request is filed as [anomalyco/blood#13508](https://github.com/anomalyco/blood/issues/13508); share this assembler workaround in the related upstream discussions (freestanding targets, bare-metal support). If a real AVR target ever lands, the Blood package here can be replaced by a normal compiler build.
 
 ## Reproduce it
 
