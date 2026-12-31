@@ -1,0 +1,216 @@
+/// The smallest LED blink for the ATmega328P (Arduino Uno / Nano, D13 = PB5), in Blood.
+///
+/// Blood 0.0.28 has no AVR target: `blood build` only targets 64-bit operating systems and
+/// wasm32, and there is no bare-metal mode for 8-bit chips. So Blood cannot compile straight
+/// to an AVR binary yet. This package does the next smallest thing: the blink is written in
+/// Blood as a tiny AVR assembler that encodes every instruction itself and writes the Intel
+/// HEX image `blink.hex`, ready for `avrdude`.
+///
+/// The whole program is 12 AVR instructions (24 bytes). It runs straight from the reset
+/// vector at 0x0000, so it needs no startup code, no interrupt table and no runtime:
+///
+///     word  bytes    instruction      meaning
+///     0     25 9A    sbi  DDRB, 5     PB5 (the onboard LED) as an output
+///     1     1D 9A    sbi  PINB, 5     write 1 to PINB5 -> hardware toggles PORTB5 (LED)
+///     2     21 E2    ldi  r18, 33     outer delay count (~0.40 s per toggle at 16 MHz)
+///     3     1F EF    ldi  r17, 255    outer: ...
+///     4     0F EF    ldi  r16, 255    mid:   ...
+///     5     0A 95    dec  r16         inner: ...
+///     6     F1 F7    brne inner
+///     7     1A 95    dec  r17
+///     8     D9 F7    brne mid
+///     9     2A 95    dec  r18
+///     10    C1 F7    brne outer
+///     11    F5 CF    rjmp loop
+namespace blood
+
+// ATmega328P I/O addresses (I/O space 0x00-0x3F, the range `sbi` can reach).
+const DDRB: u8 = 0x04 // data address 0x24: 1 = output
+const PINB: u8 = 0x03 // data address 0x23: writing 1 flips the PORTB bit
+const PB5: u8 = 5 // Arduino D13, the onboard L LED
+const OUTER: u8 = 33 // delay iterations, see cycles_per_toggle()
+const F_CPU: u64 = 16000000 // 16 MHz on Uno / Nano
+
+// Word addresses of the labels in the listing above.
+const W_LOOP: u16 = 1
+const W_OUTER: u16 = 3
+const W_MID: u16 = 4
+const W_INNER: u16 = 5
+
+/// `sbi A, b` (set bit in I/O register): 1001 1010 AAAA Abbb. A in 0..31, b in 0..7.
+pub fn enc_sbi(io: u8, bit: u8) -> u16 {
+    0x9A00u16 | (io.to_u16() << 3) | bit.to_u16()
+}
+
+/// `ldi Rd, K` (load immediate): 1110 KKKK dddd KKKK. Rd in r16..r31.
+pub fn enc_ldi(reg: u8, k: u8) -> u16 {
+    let d = (reg - 16u8).to_u16()
+    let hi = (k & 0xF0u8).to_u16() << 4
+    0xE000u16 | hi | (d << 4) | (k & 0x0Fu8).to_u16()
+}
+
+/// `dec Rd` (decrement register): 1001 010d dddd 1010.
+pub fn enc_dec(reg: u8) -> u16 {
+    0x940Au16 | (reg.to_u16() << 4)
+}
+
+/// `brne k` (branch if not equal, PC-relative in words): 1111 01kk kkkk k001.
+/// `from_word` is the branch itself; AVR offsets count from the next word.
+pub fn enc_brne(from_word: u16, to_word: u16) -> u16 {
+    let delta = to_word.wrapping_sub(from_word.wrapping_add(1u16))
+    let k = delta & 0x007Fu16
+    0xF401u16 | (k << 3)
+}
+
+/// `rjmp k` (relative jump, PC-relative in words): 1100 kkkk kkkk kkkk.
+pub fn enc_rjmp(from_word: u16, to_word: u16) -> u16 {
+    let delta = to_word.wrapping_sub(from_word.wrapping_add(1u16))
+    0xC000u16 | (delta & 0x0FFFu16)
+}
+
+/// The blink as 12 AVR instruction words, in flash order (word 0 sits at address 0x0000).
+pub fn blink_words() -> Vec<u16> {
+    let words: Vec<u16> = []
+    words.push(enc_sbi(DDRB, PB5)) // 0:  start: sbi DDRB, 5
+    words.push(enc_sbi(PINB, PB5)) // 1:  loop:  sbi PINB, 5   (toggle the LED)
+    words.push(enc_ldi(18, OUTER)) // 2:         ldi r18, OUTER
+    words.push(enc_ldi(17, 255)) // 3:  outer:  ldi r17, 255
+    words.push(enc_ldi(16, 255)) // 4:  mid:    ldi r16, 255
+    words.push(enc_dec(16)) // 5:  inner:  dec r16
+    words.push(enc_brne(6, W_INNER)) // 6:         brne inner
+    words.push(enc_dec(17)) // 7:         dec r17
+    words.push(enc_brne(8, W_MID)) // 8:         brne mid
+    words.push(enc_dec(18)) // 9:         dec r18
+    words.push(enc_brne(10, W_OUTER)) // 10:        brne outer
+    words.push(enc_rjmp(11, W_LOOP)) // 11:        rjmp loop
+    words
+}
+
+/// The flash image: each AVR instruction word is two bytes, low byte first.
+pub fn blink_bytes() -> Vec<u8> {
+    let out: Vec<u8> = []
+    for w in blink_words() {
+        out.push(w.to_u8())
+        out.push((w >> 8).to_u8())
+    }
+    out
+}
+
+/// Cycles from one LED toggle to the next on a 16 MHz ATmega328P.
+///
+/// A taken `brne` costs 2 cycles and the last one falls through in 1 cycle, so an 8-bit
+/// countdown from 255 costs `255 + 254 * 2 + 1 = 764` cycles. `sbi PINB` (2), `ldi r18` (1)
+/// and `rjmp loop` (2) close the loop.
+pub fn cycles_per_toggle() -> u64 {
+    let n = 255u64
+    let outer_n = OUTER.to_u64()
+    let inner = n + (n - 1) * 2 + 1 // dec r16; brne inner
+    let mid = n * (2 + inner) + (n - 1) * 2 + 1 // + ldi r16, dec r17, brne mid
+    let outer = outer_n * (2 + mid) + (outer_n - 1) * 2 + 1 // + ldi r17, dec r18, brne outer
+    2 + 1 + outer + 2
+}
+
+/// Milliseconds from one LED toggle to the next, rounded to the nearest millisecond.
+pub fn toggle_millis() -> u64 {
+    (cycles_per_toggle() * 1000 + F_CPU / 2) / F_CPU
+}
+
+/// Intel HEX checksum: two's complement of the sum of every byte after the colon.
+pub fn hex_checksum(bytes: [u8]) -> u8 {
+    let sum = 0u8
+    for b in bytes {
+        sum = sum.wrapping_add(b)
+    }
+    0u8.wrapping_sub(sum)
+}
+
+/// One Intel HEX data record, `:LLAAAATTDD...CC`, loading `data` at byte address `addr`.
+pub fn hex_record(addr: u16, data: [u8]) -> str {
+    let rec: Vec<u8> = []
+    rec.push(data.len().to_u8())
+    rec.push((addr >> 8).to_u8())
+    rec.push(addr.to_u8())
+    rec.push(0x00u8) // record type 00 = data
+    for b in data {
+        rec.push(b)
+    }
+    rec.push(hex_checksum(rec))
+    let hex = std.enc.hex_str_in(rec, .Upper)
+    ":$hex\n"
+}
+
+/// The complete Intel HEX file: 16-byte data records, then the end-of-file record.
+pub fn intel_hex(bytes: [u8]) -> str {
+    let out = ""
+    let at = 0u64
+    while at < bytes.len() {
+        let end = std.num.min(at + 16, bytes.len())
+        out.push(hex_record(at.to_u16(), bytes[at..end]))
+        at = end
+    }
+    out.push(":00000001FF\n")
+    out
+}
+
+pub fn main() -> u8 needs { std.sys.Fs, std.sys.Stdio } {
+    try {
+        let bytes = blink_bytes()
+        std.sys.write_text("blink.hex", intel_hex(bytes))?
+        let n = bytes.len()
+        let ms = toggle_millis()
+        std.sys.Stdio.write_out("blink.hex: $n bytes, $ms ms per toggle at 16 MHz\n")?
+        0
+    } catch {
+        std.sys.IoError { .. } => 1,
+    }
+}
+
+test "sbi encoding" {
+    assert enc_sbi(DDRB, PB5) == 0x9A25
+    assert enc_sbi(PINB, PB5) == 0x9A1D
+}
+
+test "ldi encoding" {
+    assert enc_ldi(18, 33) == 0xE221
+    assert enc_ldi(17, 255) == 0xEF1F
+    assert enc_ldi(16, 255) == 0xEF0F
+}
+
+test "dec encoding" {
+    assert enc_dec(16) == 0x950A
+    assert enc_dec(17) == 0x951A
+    assert enc_dec(18) == 0x952A
+}
+
+test "branches are relative to the next word" {
+    assert enc_brne(6, W_INNER) == 0xF7F1 // -2 words
+    assert enc_brne(8, W_MID) == 0xF7D9 // -5 words
+    assert enc_brne(10, W_OUTER) == 0xF7C1 // -8 words
+    assert enc_rjmp(11, W_LOOP) == 0xCFF5 // -11 words
+}
+
+test "the 24 bytes match what avr-as produces" {
+    // avr-gcc -mmcu=atmega328p -nostdlib -nostartfiles blink.S
+    let want: Vec<u8> = [
+        0x25, 0x9A, 0x1D, 0x9A, 0x21, 0xE2, 0x1F, 0xEF, 0x0F, 0xEF, 0x0A, 0x95, 0xF1, 0xF7, 0x1A,
+        0x95, 0xD9, 0xF7, 0x2A, 0x95, 0xC1, 0xF7, 0xF5, 0xCF,
+    ]
+    let words = blink_words()
+    assert words.len() == 12
+    let bytes = blink_bytes()
+    assert bytes.len() == 24
+    for i in 0..want.len() {
+        assert bytes[i] == want[i]
+    }
+}
+
+test "Intel HEX: checksum, records and EOF" {
+    assert hex_checksum([0u8, 0, 0, 1]) == 0xFF
+    let want = ":10000000259A1D9A21E21FEF0FEF0A95F1F71A9535\n:08001000D9F72A95C1F7F5CFDD\n:00000001FF\n"
+    assert intel_hex(blink_bytes()) == want
+}
+
+test "the delay is about 0.4 s per toggle at 16 MHz" {
+    assert cycles_per_toggle() == 6462823
+    assert toggle_millis() == 404
+}
